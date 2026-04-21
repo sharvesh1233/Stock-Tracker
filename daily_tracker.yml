@@ -1,0 +1,93 @@
+# ============================================================
+#  .github/workflows/daily_tracker.yml
+#
+#  This runs your tracker every day at 9:00 AM IST (3:30 AM UTC)
+#  for free on GitHub Actions (free for public repos, 2000 min/mo for private)
+#
+#  SETUP:
+#  1. Push this whole folder to a GitHub repo
+#  2. Go to repo Settings → Secrets and variables → Actions
+#  3. Add these secrets (if using Telegram/email/Sheets):
+#       TELEGRAM_BOT_TOKEN
+#       TELEGRAM_CHAT_ID
+#       EMAIL_SENDER
+#       EMAIL_PASSWORD
+#       EMAIL_RECEIVER
+#       GOOGLE_SHEET_ID
+#       GOOGLE_SERVICE_ACCOUNT_JSON   ← paste the entire JSON content
+# ============================================================
+
+name: Daily Stock Tracker
+
+on:
+  schedule:
+    - cron: "30 3 * * 1-5"   # 9:00 AM IST, Monday–Friday
+  workflow_dispatch:           # also lets you trigger manually from GitHub UI
+
+jobs:
+  run-tracker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write service account JSON
+        env:
+          SA_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$SA_JSON" ]; then
+            echo "$SA_JSON" > service_account.json
+          fi
+
+      - name: Write config secrets
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+          EMAIL_SENDER:       ${{ secrets.EMAIL_SENDER }}
+          EMAIL_PASSWORD:     ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_RECEIVER:     ${{ secrets.EMAIL_RECEIVER }}
+          GOOGLE_SHEET_ID:    ${{ secrets.GOOGLE_SHEET_ID }}
+        run: |
+          python - <<'EOF'
+          import os, re
+
+          replacements = {
+              'TELEGRAM_BOT_TOKEN': os.environ.get('TELEGRAM_BOT_TOKEN',''),
+              'TELEGRAM_CHAT_ID':   os.environ.get('TELEGRAM_CHAT_ID',''),
+              'EMAIL_SENDER':       os.environ.get('EMAIL_SENDER',''),
+              'EMAIL_PASSWORD':     os.environ.get('EMAIL_PASSWORD',''),
+              'EMAIL_RECEIVER':     os.environ.get('EMAIL_RECEIVER',''),
+              'GOOGLE_SHEET_ID':    os.environ.get('GOOGLE_SHEET_ID',''),
+          }
+          with open('config.py', 'r') as f:
+              cfg = f.read()
+          for key, val in replacements.items():
+              if val:
+                  cfg = re.sub(rf'{key}\s*=\s*""', f'{key} = "{val}"', cfg)
+          with open('config.py', 'w') as f:
+              f.write(cfg)
+          print("Config patched.")
+          EOF
+
+      - name: Create logs dir
+        run: mkdir -p logs reports
+
+      - name: Run tracker
+        run: python main.py --mode full
+
+      - name: Upload HTML report as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-report-${{ github.run_number }}
+          path: reports/
+          retention-days: 30
